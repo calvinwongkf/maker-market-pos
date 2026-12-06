@@ -110,7 +110,10 @@ h2{margin:0;font-size:24px;font-weight:900}
 .pfield.big small{font-size:18px}
 .pfield.big b{font-size:60px}
 .tr.price{background:#FFF8E8;color:#7A4300}
-.tr.price .pmsg{grid-column:2 / span 5;font-weight:800}
+.posname{font-size:14px;font-weight:900;color:#155C39}
+.b-pos{background:#fff;color:#155C39}
+.b-nopos{background:#FFD866;color:#4A3400}
+.tr.price .pmsg{grid-column:3 / span 5;font-weight:800}
 .kpad{flex:1;min-width:0;background:#fff;border:1px solid #DCE5DE;border-radius:22px;padding:20px;display:flex;flex-direction:column;gap:12px}
 .disp{height:84px;border-radius:16px;background:#F4F7F2;border:3px solid #1F7A4D;display:flex;align-items:center;justify-content:flex-end;padding:0 24px;font-size:58px;font-weight:900}
 .quick{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
@@ -132,13 +135,14 @@ h2{margin:0;font-size:24px;font-weight:900}
 .dots.bad{border-color:#B42318}
 .err{text-align:center;color:#B42318;font-weight:800}
 .log{flex:1;display:flex;flex-direction:column;gap:14px;padding:18px 20px;min-height:0}
-.stats{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
-.stat{background:#fff;border:1px solid #DCE5DE;border-radius:14px;padding:10px 14px}
+.stats{display:grid;grid-template-columns:150px repeat(6,1fr);gap:8px;align-items:stretch}
+.stats .slabel{display:flex;align-items:center;font-size:15px;font-weight:900;color:#1B2A22;line-height:1.15}
+.stat{background:#fff;border:1px solid #DCE5DE;border-radius:12px;padding:6px 12px}
 .stat span{display:block;font-size:14px;font-weight:800;color:#4A5A50}
-.stat b{font-size:30px;font-weight:900}
+.stat b{font-size:24px;font-weight:900}
 .stat.tot{background:#1F7A4D;color:#fff;border-color:#1F7A4D}.stat.tot span{color:#fff}
 .table{flex:1;min-height:0;background:#fff;border:1px solid #DCE5DE;border-radius:18px;overflow:auto}
-.tr{display:grid;grid-template-columns:96px minmax(0,1fr) 54px 74px 100px 150px;gap:10px;align-items:center;padding:9px 16px;border-bottom:1px solid #EEF2EE;font-size:17px}
+.tr{display:grid;grid-template-columns:84px 118px minmax(0,1fr) 46px 66px 92px 140px;gap:10px;align-items:center;padding:9px 16px;border-bottom:1px solid #EEF2EE;font-size:17px}
 .th{font-size:13px;font-weight:900;color:#4A5A50;text-transform:uppercase;letter-spacing:.04em;border-bottom:2px solid #DCE5DE;position:sticky;top:0;background:#fff}
 .tr.void{color:#6B756F}.tr.void .st{text-decoration:line-through}
 .chip{justify-self:start;padding:3px 10px;border-radius:999px;font-size:14px;font-weight:900}
@@ -168,6 +172,8 @@ const CONFIG = {
   VENMO_QR: 'img/venmo-qr.png',                // e.g. 'img/venmo-qr.png' once the QR screenshot is added
   ZELLE_NAME: 'YING',                    // name or phone/email shown under the Zelle QR
   ZELLE_QR: 'img/zelle-qr.png',                      // e.g. 'img/zelle-qr.png'
+  POS_NAMES: ['Clicker Crew', 'Clicker Cafe'], // each tablet picks one in Sales log → Settings
+  PULL_EVERY_SEC: 60,                // how often a tablet fetches other tablets' sales and the latest prices
   PRICE_ONE: 6, PRICE_MULTI: 5
 };
 const PRODUCTS = [
@@ -192,10 +198,10 @@ function normalizePrices(p) {
 function loadStore() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
-    if (s && Array.isArray(s.sales)) { s.prices = normalizePrices(s.prices); if (!Array.isArray(s.priceLog)) s.priceLog = []; return s; }
+    if (s && Array.isArray(s.sales)) { s.prices = normalizePrices(s.prices); if (!Array.isArray(s.priceLog)) s.priceLog = []; if (s.posName == null) s.posName = ''; if (!s.testClearedAt) s.testClearedAt = ''; return s; }
   } catch (e) {}
   const dev = 'T' + Math.random().toString(36).slice(2, 5).toUpperCase();
-  return { sales: [], seq: 1, device: dev, modeOverride: '', sync: {}, prices: normalizePrices({}), priceLog: [] };
+  return { sales: [], seq: 1, device: dev, modeOverride: '', sync: {}, prices: normalizePrices({}), priceLog: [], posName: '', testClearedAt: '' };
 }
 let store = loadStore();
 function persist() {
@@ -206,7 +212,7 @@ persist();
 if (navigator.storage && navigator.storage.persist) { navigator.storage.persist().catch(function(){}); }
 
 /* ================= STATE ================= */
-const ui = { screen: 'sell', cart: {}, entered: '', pin: '', pinWrong: false, pinNext: 'log', unlocked: false, flash: '', flashAmber: false, modal: null, syncing: false, pdraft: null, pfield: 'one', pMsg: '', pMsgAmber: false };
+const ui = { screen: 'sell', cart: {}, entered: '', pin: '', pinWrong: false, pinNext: 'log', unlocked: false, flash: '', flashAmber: false, modal: null, syncing: false, pdraft: null, pfield: 'one', pMsg: '', pMsgAmber: false, pendingPrices: null, syncAgain: false };
 
 function pad(n) { return (n < 10 ? '0' : '') + n; }
 function today() { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -214,6 +220,9 @@ function clock(d) { d = d || new Date(); let h = d.getHours(); const ap = h >= 1
 function mode() { return store.modeOverride || (today() === CONFIG.EVENT_DATE ? 'live' : 'test'); }
 function modeSales() { const m = mode(); return store.sales.filter(function (s) { return s.mode === m; }); }
 function esc(t) { return String(t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function posName() { return store.posName || 'Unnamed POS'; }
+function mine(s) { return (s.device || store.device) === store.device; }   // sold on this tablet?
+function onCheckout() { return ui.screen === 'cash' || ui.screen === 'venmo' || ui.screen === 'zelle'; }
 function unitPrice(multi) { return multi ? store.prices.multi : store.prices.one; }
 function totals() {
   let count = 0; PRODUCTS.forEach(function (p) { count += ui.cart[p.id] || 0; });
@@ -241,7 +250,8 @@ function saveSale(pay) {
     items: itemsText(ui.cart), lines: Object.assign({}, ui.cart),
     qty: t.count, unit: t.unit, total: t.total, pay: pay,
     received: pay === 'Cash' ? received : '', change: pay === 'Cash' ? received - t.total : '',
-    voided: false, voidedAt: ''
+    voided: false, voidedAt: '',
+    device: store.device, pos: posName(), rev: now.getTime()   // rev = last change time; newest change wins across tablets
   };
   store.sales.unshift(sale); store.seq++;
   const ok = persist();
@@ -250,55 +260,117 @@ function saveSale(pay) {
     ui.flashAmber = false;
     ui.flash = 'Sale saved: $' + t.total + ' ' + pay + '.' + (pay === 'Cash' ? ' Change given $' + sale.change + '.' : '') + ' Ready for the next customer!';
   }
+  applyPendingPrices();
+  syncSoon(); // send this sale right away (the 10-minute backup still runs too)
 }
 function setVoid(id, v) {
   const s = store.sales.find(function (x) { return x.id === id; }); if (!s) return;
-  s.voided = v; s.voidedAt = v ? clock() : '';
+  s.voided = v; s.voidedAt = v ? clock() : ''; s.rev = Date.now();
   persist();
+  syncSoon();
 }
-function lastActive() { return modeSales().find(function (s) { return !s.voided; }); }
+// "Undo last sale" only ever undoes a sale made on THIS tablet.
+function lastActive() { return modeSales().find(function (s) { return !s.voided && mine(s); }); }
 
 /* ================= SYNC ================= */
 function syncInfo() { return store.sync[mode()] || {}; }
 function autoSyncAllowed() { return mode() === 'test' || new Date() <= new Date(CONFIG.SYNC_STOP); }
+
+// Prices from the sheet. Never switch prices while a customer is paying: wait until back on Sell.
+function takePrices(p) {
+  if (!p || !(Number(p.updatedAt) > (store.prices.updatedAt || 0))) return;
+  if (onCheckout()) ui.pendingPrices = normalizePrices(p);
+  else store.prices = normalizePrices(p);
+}
+function applyPendingPrices() {
+  if (ui.pendingPrices && !onCheckout()) {
+    if (ui.pendingPrices.updatedAt > (store.prices.updatedAt || 0)) store.prices = ui.pendingPrices;
+    ui.pendingPrices = null; persist();
+  }
+}
+
+// Merge sales and price changes that came back from the sheet (other tablets' + our own).
+function mergeRemote(j, m) {
+  let changed = false;
+  (j.sales || []).forEach(function (r) {
+    if (!r || !r.id) return;
+    if (m === 'test' && store.testClearedAt && (r.ts || '') < store.testClearedAt) return; // practice sales cleared on this tablet
+    const rev = Number(r.rev) || 0;
+    const local = store.sales.find(function (x) { return x.id === r.id; });
+    const fields = { id: r.id, mode: m, date: r.date, time: r.time, ts: r.ts || '', items: r.items, lines: r.lines || {}, qty: Number(r.qty) || 0,
+      unit: r.unit, total: Number(r.total) || 0, pay: r.pay, received: r.received, change: r.change,
+      voided: !!r.voided, voidedAt: r.voidedAt || '', device: r.device || '', pos: r.pos || '', rev: rev };
+    if (!local) { store.sales.push(fields); changed = true; }
+    else if (rev > (Number(local.rev) || 0)) { Object.assign(local, fields); changed = true; }
+  });
+  (j.priceLog || []).forEach(function (c) {
+    if (c && c.id && !store.priceLog.some(function (x) { return x.id === c.id; })) { store.priceLog.push(c); changed = true; }
+  });
+  if (changed) store.sales.sort(function (a, b) { return (a.ts || '') < (b.ts || '') ? 1 : -1; });
+  takePrices(j.prices);
+}
+
+// Full backup: send every sale this tablet knows about (newest change wins in the sheet), get everything back.
 async function syncNow(manual) {
-  if (ui.syncing) return;
+  if (ui.syncing) { ui.syncAgain = true; return; }
   const m = mode(); const list = modeSales();
   store.sync[m] = Object.assign({}, store.sync[m], { lastTry: Date.now() }); persist();
   ui.syncing = true; render();
-  let okTotal = 0; list.forEach(function (s) { if (!s.voided) okTotal += s.total; });
-  // Every backup also sends the prices and the price-change log, and gets back the sheet's prices.
-  const body = { token: CONFIG.TOKEN, test: m === 'test', device: store.device, okTotal: okTotal,
+  let okTotal = 0; list.forEach(function (s) { if (!s.voided && mine(s)) okTotal += s.total; });
+  const body = { token: CONFIG.TOKEN, test: m === 'test', device: store.device, pos: posName(), okTotal: okTotal,
     prices: store.prices, priceLog: store.priceLog,
-    sales: list.map(function (s) { return { id: s.id, date: s.date, time: s.time, items: s.items, qty: s.qty, unit: s.unit, total: s.total, pay: s.pay, received: s.received, change: s.change, voided: s.voided, voidedAt: s.voidedAt, lines: s.lines }; }) };
+    sales: list.map(function (s) { return { id: s.id, date: s.date, time: s.time, ts: s.ts, items: s.items, qty: s.qty, unit: s.unit, total: s.total, pay: s.pay, received: s.received, change: s.change, voided: s.voided, voidedAt: s.voidedAt, lines: s.lines,
+      device: s.device || store.device, pos: s.pos || (mine(s) ? posName() : ''), rev: Number(s.rev) || 0 }; }) };
   try {
     const ctrl = new AbortController(); const to = setTimeout(function () { ctrl.abort(); }, 30000);
     const r = await fetch(CONFIG.SYNC_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), signal: ctrl.signal });
     clearTimeout(to);
     const j = await r.json();
     if (!j.ok) throw new Error(j.error || 'failed');
-    // Take the sheet's prices if they are newer than the ones on this tablet.
-    if (j.prices && Number(j.prices.updatedAt) > (store.prices.updatedAt || 0)) store.prices = normalizePrices(j.prices);
-    store.sync[m] = Object.assign({}, store.sync[m], { lastOk: Date.now(), count: list.length, err: '' });
-    if (manual) { ui.flash = 'Backed up ' + list.length + ' sales to Google Drive. Prices are up to date.'; ui.flashAmber = false; }
+    mergeRemote(j, m);
+    store.sync[m] = Object.assign({}, store.sync[m], { lastOk: Date.now(), lastPull: Date.now(), count: list.length, err: '' });
+    if (manual) { ui.flash = 'Backed up and refreshed: ' + modeSales().length + ' sales from all POS. Prices are up to date.'; ui.flashAmber = false; }
   } catch (e) {
     store.sync[m] = Object.assign({}, store.sync[m], { err: navigator.onLine ? 'Backup failed' : 'No internet' });
     if (manual) { ui.flash = 'Backup did not go through (' + store.sync[m].err + '). Sales are safe on this tablet; it will retry.'; ui.flashAmber = true; }
   }
   persist(); ui.syncing = false; render();
+  if (ui.syncAgain) { ui.syncAgain = false; syncNow(false); }
+}
+// Send right after a sale or a void (small delay so quick taps go in one request).
+let syncTimer = null;
+function syncSoon() { clearTimeout(syncTimer); syncTimer = setTimeout(function () { syncNow(false); }, 1500); }
+
+// Light check about once a minute: read other tablets' sales and the latest prices (sends nothing).
+async function pullNow() {
+  if (ui.syncing) return;
+  const m = mode();
+  try {
+    const url = CONFIG.SYNC_URL + '?token=' + encodeURIComponent(CONFIG.TOKEN) + '&test=' + (m === 'test' ? '1' : '0');
+    const ctrl = new AbortController(); const to = setTimeout(function () { ctrl.abort(); }, 20000);
+    const j = await fetch(url, { signal: ctrl.signal }).then(function (r) { return r.json(); });
+    clearTimeout(to);
+    if (!j.ok) return;
+    mergeRemote(j, m);
+    store.sync[m] = Object.assign({}, store.sync[m], { lastPull: Date.now() });
+    persist();
+    if (!ui.modal && ui.screen !== 'pin' && ui.screen !== 'pricing') render();
+  } catch (e) { /* offline: try again next minute */ }
 }
 setInterval(function () {
   if (!autoSyncAllowed()) return;
-  const i = syncInfo(); const due = !i.lastTry || Date.now() - i.lastTry >= CONFIG.SYNC_EVERY_MIN * 60000;
-  if (due) syncNow(false);
-}, 30000);
+  const i = syncInfo();
+  if (!i.lastTry || Date.now() - i.lastTry >= CONFIG.SYNC_EVERY_MIN * 60000) { syncNow(false); return; }
+  if (!i.lastPull || Date.now() - i.lastPull >= CONFIG.PULL_EVERY_SEC * 1000) pullNow();
+}, 15000);
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') pullNow(); });
 
 /* ================= CSV ================= */
 function exportCsv() {
-  const head = ['sale_id', 'mode', 'date', 'time', 'items', 'qty', 'unit_price', 'total', 'payment', 'cash_received', 'change', 'status', 'voided_at'].concat(PRODUCTS.map(function (p) { return p.name; })).concat(['device']);
+  const head = ['sale_id', 'mode', 'date', 'time', 'items', 'qty', 'unit_price', 'total', 'payment', 'cash_received', 'change', 'status', 'voided_at'].concat(PRODUCTS.map(function (p) { return p.name; })).concat(['pos_name', 'device']);
   const rows = modeSales().slice().reverse().map(function (s) {
     return [s.id, s.mode, s.date, s.time, s.items, s.qty, s.unit, s.total, s.pay, s.received, s.change, s.voided ? 'VOID' : 'OK', s.voidedAt]
-      .concat(PRODUCTS.map(function (p) { return (s.lines && s.lines[p.id]) || 0; })).concat([store.device]);
+      .concat(PRODUCTS.map(function (p) { return (s.lines && s.lines[p.id]) || 0; })).concat([s.pos || '', s.device || store.device]);
   });
   const csv = [head].concat(rows).map(function (r) { return r.map(function (v) { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(','); }).join('\n');
   const blob = new Blob(['﻿' + csv], { type: 'text/csv' });
@@ -336,7 +408,7 @@ function header() {
   else sync = '<span class="badge b-sync">Not backed up yet</span>';
   return '<header class="hdr' + (ui.screen === 'venmo' ? ' venmo' : (ui.screen === 'zelle' ? ' zelle' : '')) + '">' +
     '<div class="brand"><div class="logo">S</div>Shamrock Makers Shop</div>' +
-    '<div class="hdr-mid">' + (mode() === 'test' ? '<span class="badge b-test">TEST MODE</span>' : '') + sync + '</div>' +
+    '<div class="hdr-mid">' + (store.posName ? '<span class="badge b-pos">' + esc(store.posName) + '</span>' : '<span class="badge b-nopos">POS not named</span>') + (mode() === 'test' ? '<span class="badge b-test">TEST MODE</span>' : '') + sync + '</div>' +
     (onPay ? '<div class="paytitle">' + (ui.screen === 'cash' ? 'Cash payment' : (ui.screen === 'venmo' ? 'Venmo payment' : 'Zelle payment')) + '</div>' :
       '<nav class="tabs"><button class="tab' + (sellOn ? ' on' : '') + '" data-a="goSell">Sell</button>' +
       '<button class="tab' + (priceOn ? ' on' : '') + '" data-a="goPricing">' + ICON.lock + 'Pricing</button>' +
@@ -434,9 +506,22 @@ function pinScreen() {
 
 function logScreen() {
   const list = modeSales();
-  let n = 0, items = 0, cash = 0, ven = 0, zel = 0;
-  list.forEach(function (s) { if (s.voided) return; n++; items += s.qty; if (s.pay === 'Cash') cash += s.total; else if (s.pay === 'Zelle') zel += s.total; else ven += s.total; });
-  // Sales for this mode plus every price change, newest first.
+  const sum = function (only) {
+    const t = { n: 0, items: 0, cash: 0, ven: 0, zel: 0 };
+    list.forEach(function (s) {
+      if (s.voided || (only && !mine(s))) return;
+      t.n++; t.items += s.qty;
+      if (s.pay === 'Cash') t.cash += s.total; else if (s.pay === 'Zelle') t.zel += s.total; else t.ven += s.total;
+    });
+    return t;
+  };
+  const statRow = function (label, t) {
+    return '<div class="slabel">' + label + '</div>' +
+      '<div class="stat"><span>Sales</span><b>' + t.n + '</b></div><div class="stat"><span>Items sold</span><b>' + t.items + '</b></div>' +
+      '<div class="stat"><span>Cash</span><b style="color:#1F7A4D">$' + t.cash + '</b></div><div class="stat"><span>Venmo</span><b style="color:#0B5CC4">$' + t.ven + '</b></div>' +
+      '<div class="stat"><span>Zelle</span><b style="color:#5B2BB5">$' + t.zel + '</b></div><div class="stat tot"><span>Total</span><b>$' + (t.cash + t.ven + t.zel) + '</b></div>';
+  };
+  // Sales from every POS for this mode plus every price change, newest first.
   const entries = list.map(function (s) { return { kind: 'sale', ts: s.ts || '', s: s }; })
     .concat(store.priceLog.map(function (c) { return { kind: 'price', ts: c.ts, c: c }; }))
     .sort(function (a, b) { return a.ts < b.ts ? 1 : (a.ts > b.ts ? -1 : 0); });
@@ -445,24 +530,25 @@ function logScreen() {
       const c = e.c, parts = [];
       if (c.fromOne !== c.toOne) parts.push('1 item $' + c.fromOne + ' → $' + c.toOne);
       if (c.fromMulti !== c.toMulti) parts.push('2 or more $' + c.fromMulti + ' → $' + c.toMulti);
-      return '<div class="tr price"><span>' + esc(c.time) + '</span><span class="pmsg">Prices updated: ' + esc(parts.join(', ')) + '</span></div>';
+      return '<div class="tr price"><span>' + esc(c.time) + '</span><span class="posname">' + esc(c.pos || '') + '</span><span class="pmsg">Prices updated: ' + esc(parts.join(', ')) + '</span></div>';
     }
     const s = e.s;
-    return '<div class="tr' + (s.voided ? ' void' : '') + '"><span>' + esc(s.time) + '</span><span class="st">' + esc(s.items) + '</span><span class="st">' + s.qty + '</span>' +
+    const pos = s.pos || (mine(s) ? posName() : 'Unnamed POS');
+    return '<div class="tr' + (s.voided ? ' void' : '') + '"><span>' + esc(s.time) + '</span><span class="posname">' + esc(pos) + '</span><span class="st">' + esc(s.items) + '</span><span class="st">' + s.qty + '</span>' +
       '<span class="st" style="font-weight:900">$' + s.total + '</span><span class="chip ' + (s.pay === 'Cash' ? 'c' : (s.pay === 'Zelle' ? 'z' : 'v')) + '">' + s.pay + '</span>' +
       (s.voided ? '<span style="display:flex;align-items:center;gap:6px"><span class="vtag">VOID</span><button class="btn" style="height:42px;padding:0 10px" data-a="restore" data-id="' + s.id + '">Restore</button></span>'
         : '<button class="btn red" style="height:42px" data-a="voidAsk" data-id="' + s.id + '">Void sale</button>') + '</div>';
   }).join('');
+  const i = syncInfo();
   return '<div class="log"><div class="row"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h1>Sales log</h1>' +
     '<span class="badge b-warn">Parent mode · unlocked</span>' + (mode() === 'test' ? '<span class="badge b-test">TEST data</span>' : '<span class="badge" style="background:#DDF0E4;color:#155C39">EVENT data</span>') + '</div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn green" data-a="sync">Sync now</button><button class="btn green" data-a="csv">' + ICON.dl + 'Export CSV</button>' +
     '<button class="btn" data-a="settings">Settings</button><button class="btn dark" data-a="lock">' + ICON.lock + 'Lock</button></div></div>' +
-    '<div class="stats"><div class="stat"><span>Sales</span><b>' + n + '</b></div><div class="stat"><span>Items sold</span><b>' + items + '</b></div>' +
-    '<div class="stat"><span>Cash in box</span><b style="color:#1F7A4D">$' + cash + '</b></div><div class="stat"><span>Venmo</span><b style="color:#0B5CC4">$' + ven + '</b></div><div class="stat"><span>Zelle</span><b style="color:#5B2BB5">$' + zel + '</b></div>' +
-    '<div class="stat tot"><span>Total</span><b>$' + (cash + ven + zel) + '</b></div></div>' +
-    '<div class="table"><div class="tr th"><span>Time</span><span>Items</span><span>Qty</span><span>Total</span><span>Paid by</span><span>Fix</span></div>' +
+    (store.posName ? '' : '<div class="flash amber">This tablet has no POS name yet. Tap Settings and pick Clicker Crew or Clicker Cafe.</div>') +
+    '<div class="stats">' + statRow('This POS<br><span style="font-weight:800;color:#155C39">' + esc(posName()) + '</span>', sum(true)) + statRow('All POS<br><span style="font-weight:700;color:#4A5A50;font-size:13px">' + (i.lastPull ? 'updated ' + clock(new Date(i.lastPull)) : 'not refreshed yet') + '</span>', sum(false)) + '</div>' +
+    '<div class="table"><div class="tr th"><span>Time</span><span>POS</span><span>Items</span><span>Qty</span><span>Total</span><span>Paid by</span><span>Fix</span></div>' +
     (rows || '<div style="padding:34px;text-align:center;font-size:18px;color:#4A5A50">No sales yet.</div>') + '</div>' +
-    '<div class="note">Voided sales stay in the log, the CSV and the Google sheet marked VOID. They don\'t count in the totals. Price changes are listed here too. Device: ' + store.device + '</div></div>';
+    '<div class="note">Shows sales from every POS (refreshed about once a minute). "This POS" should match this tablet\'s cash box. Voided sales stay listed, marked VOID, and don\'t count in the totals. Device: ' + store.device + '</div></div>';
 }
 
 /* ================= PRICING (parent PIN) ================= */
@@ -491,7 +577,7 @@ function savePrices() {
   const old = store.prices;
   if (one === old.one && multi === old.multi) { ui.pMsg = 'No change: those are already the prices.'; ui.pMsgAmber = true; return; }
   const now = new Date();
-  store.priceLog.push({ id: store.device + '-P' + now.getTime(), ts: now.toISOString(), date: today(), time: clock(now), mode: mode(),
+  store.priceLog.push({ id: store.device + '-P' + now.getTime(), ts: now.toISOString(), date: today(), time: clock(now), mode: mode(), pos: posName(),
     fromOne: old.one, toOne: one, fromMulti: old.multi, toMulti: multi, device: store.device });
   store.prices = { one: one, multi: multi, updatedAt: now.getTime() };
   const ok = persist();
@@ -538,14 +624,18 @@ function modalHtml() {
       '<div class="acts"><button class="btn" data-a="closeModal">Cancel</button><button class="btn red" data-a="voidYes" data-id="' + s.id + '">Void sale</button></div>';
   } else if (m.type === 'settings') {
     const auto = today() === CONFIG.EVENT_DATE ? 'EVENT' : 'TEST';
-    body = '<h2>Settings</h2><div class="note">Mode decides which Google sheet tab gets the sales. Automatic = EVENT on Dec 10, TEST on other days. Now: <b>' + (mode() === 'test' ? 'TEST' : 'EVENT') + '</b> (automatic would be ' + auto + ').</div>' +
+    body = '<h2>Settings</h2>' +
+      '<div style="font-size:17px;font-weight:900">This POS is</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' + CONFIG.POS_NAMES.map(function (n) { return '<button class="btn' + (store.posName === n ? ' green' : '') + '" style="height:52px;font-size:18px" data-a="posName" data-v="' + esc(n) + '">' + (store.posName === n ? '✓ ' : '') + esc(n) + '</button>'; }).join('') + '</div>' +
+      '<div class="note">Give each tablet a different name. Every sale records which POS closed it.</div>' +
+      '<div class="note">Mode decides which Google sheet tab gets the sales. Automatic = EVENT on Dec 10, TEST on other days. Now: <b>' + (mode() === 'test' ? 'TEST' : 'EVENT') + '</b> (automatic would be ' + auto + ').</div>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn' + (store.modeOverride === '' ? ' green' : '') + '" data-a="mode" data-v="">Automatic</button>' +
       '<button class="btn' + (store.modeOverride === 'test' ? ' green' : '') + '" data-a="mode" data-v="test">Force TEST</button>' +
       '<button class="btn' + (store.modeOverride === 'live' ? ' green' : '') + '" data-a="mode" data-v="live">Force EVENT</button></div>' +
       '<div class="note">After the dry run, clear the practice sales (they stay in the Test tab of the sheet).</div>' +
       '<div class="acts"><button class="btn red" data-a="clearTest">Clear TEST sales on tablet</button><button class="btn dark" data-a="closeModal">Done</button></div>';
   } else if (m.type === 'clearTest') {
-    body = '<h2>Clear all TEST sales from this tablet?</h2><div class="note">EVENT sales are never touched. The Test tab in Google Drive keeps its copy.</div>' +
+    body = '<h2>Clear all TEST sales from this tablet?</h2><div class="note">EVENT sales are never touched. The Test tab in Google Drive keeps its copy, and older practice sales won\'t be pulled back onto this tablet. Do this on each tablet.</div>' +
       '<div class="acts"><button class="btn" data-a="closeModal">Cancel</button><button class="btn red" data-a="clearTestYes">Clear TEST sales</button></div>';
   }
   return '<div class="modal-bg"><div class="modal">' + body + '</div></div>';
@@ -576,12 +666,12 @@ document.getElementById('app').addEventListener('click', function (e) {
     case 'goVenmo': ui.screen = 'venmo'; ui.flash = ''; break;
     case 'goZelle': ui.screen = 'zelle'; ui.flash = ''; break;
     case 'saveApp': saveSale(b.dataset.m); break;
-    case 'back': ui.screen = 'sell'; ui.entered = ''; break;
+    case 'back': ui.screen = 'sell'; ui.entered = ''; applyPendingPrices(); break;
     case 'quick': ui.entered = b.dataset.v; break;
     case 'saveCash': saveSale('Cash'); break;
     case 'goSell': ui.screen = 'sell'; ui.pin = ''; ui.pinWrong = false; break;
-    case 'goLog': gotoProtected('log'); break;
-    case 'goPricing': gotoProtected('pricing'); break;
+    case 'goLog': gotoProtected('log'); pullNow(); break;
+    case 'goPricing': gotoProtected('pricing'); pullNow(); break;
     case 'pick': ui.pfield = b.dataset.f; ui.pMsg = ''; break;
     case 'savePrices': savePrices(); break;
     case 'cancelPrices': ui.pdraft = null; ui.screen = 'sell'; break;
@@ -598,7 +688,8 @@ document.getElementById('app').addEventListener('click', function (e) {
     case 'settings': ui.modal = { type: 'settings' }; break;
     case 'mode': store.modeOverride = b.dataset.v; persist(); break;
     case 'clearTest': ui.modal = { type: 'clearTest' }; break;
-    case 'clearTestYes': store.sales = store.sales.filter(function (s) { return s.mode !== 'test'; }); persist(); ui.modal = null; break;
+    case 'clearTestYes': store.sales = store.sales.filter(function (s) { return s.mode !== 'test'; }); store.testClearedAt = new Date().toISOString(); persist(); ui.modal = null; break;
+    case 'posName': store.posName = b.dataset.v; persist(); break;
   }
   render();
 });
