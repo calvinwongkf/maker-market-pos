@@ -173,7 +173,7 @@ const CONFIG = {
   ZELLE_NAME: 'YING',                    // name or phone/email shown under the Zelle QR
   ZELLE_QR: 'img/zelle-qr.png',                      // e.g. 'img/zelle-qr.png'
   POS_NAMES: ['Clicker Crew', 'Clicker Cafe'], // each tablet picks one in Sales log → Settings
-  PULL_EVERY_SEC: 60,                // how often a tablet fetches other tablets' sales and the latest prices
+  PULL_EVERY_SEC: 15,                // how often a tablet fetches other tablets' sales and the latest prices
   PRICE_ONE: 6, PRICE_MULTI: 5
 };
 const PRODUCTS = [
@@ -280,12 +280,26 @@ function autoSyncAllowed() { return mode() === 'test' || new Date() <= new Date(
 function takePrices(p) {
   if (!p || !(Number(p.updatedAt) > (store.prices.updatedAt || 0))) return;
   if (onCheckout()) ui.pendingPrices = normalizePrices(p);
-  else store.prices = normalizePrices(p);
+  else setPrices(normalizePrices(p));
 }
 function applyPendingPrices() {
   if (ui.pendingPrices && !onCheckout()) {
-    if (ui.pendingPrices.updatedAt > (store.prices.updatedAt || 0)) store.prices = ui.pendingPrices;
+    if (ui.pendingPrices.updatedAt > (store.prices.updatedAt || 0)) setPrices(ui.pendingPrices);
     ui.pendingPrices = null; persist();
+  }
+}
+// Use prices that came from the sheet; tell the kids if the numbers actually changed.
+function setPrices(np) {
+  const old = store.prices;
+  const changed = np.one !== old.one || np.multi !== old.multi;
+  // If the Pricing screen is open and nobody has typed anything, show the new prices there too.
+  if (ui.screen === 'pricing' && ui.pdraft && ui.pdraft.one === String(old.one) && ui.pdraft.multi === String(old.multi)) {
+    ui.pdraft = { one: String(np.one), multi: String(np.multi) };
+  }
+  store.prices = np;
+  if (changed) {
+    ui.flashAmber = true;
+    ui.flash = 'Prices updated: 1 item $' + np.one + (np.multi < np.one ? ' · 2 or more $' + np.multi + ' each' : '') + '.';
   }
 }
 
@@ -354,7 +368,7 @@ async function pullNow() {
     mergeRemote(j, m);
     store.sync[m] = Object.assign({}, store.sync[m], { lastPull: Date.now() });
     persist();
-    if (!ui.modal && ui.screen !== 'pin' && ui.screen !== 'pricing') render();
+    if (!ui.modal && ui.screen !== 'pin') render();
   } catch (e) { /* offline: try again next minute */ }
 }
 setInterval(function () {
@@ -362,7 +376,7 @@ setInterval(function () {
   const i = syncInfo();
   if (!i.lastTry || Date.now() - i.lastTry >= CONFIG.SYNC_EVERY_MIN * 60000) { syncNow(false); return; }
   if (!i.lastPull || Date.now() - i.lastPull >= CONFIG.PULL_EVERY_SEC * 1000) pullNow();
-}, 15000);
+}, 5000);
 document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') pullNow(); });
 
 /* ================= CSV ================= */
