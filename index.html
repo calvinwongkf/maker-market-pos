@@ -535,9 +535,9 @@ function logScreen() {
       '<div class="stat"><span>Cash</span><b style="color:#1F7A4D">$' + t.cash + '</b></div><div class="stat"><span>Venmo</span><b style="color:#0B5CC4">$' + t.ven + '</b></div>' +
       '<div class="stat"><span>Zelle</span><b style="color:#5B2BB5">$' + t.zel + '</b></div><div class="stat tot"><span>Total</span><b>$' + (t.cash + t.ven + t.zel) + '</b></div>';
   };
-  // Sales from every POS for this mode plus every price change, newest first.
+  // Sales from every POS for this mode plus this mode's price changes, newest first.
   const entries = list.map(function (s) { return { kind: 'sale', ts: s.ts || '', s: s }; })
-    .concat(store.priceLog.map(function (c) { return { kind: 'price', ts: c.ts, c: c }; }))
+    .concat(store.priceLog.filter(function (c) { return (c.mode || 'test') === mode(); }).map(function (c) { return { kind: 'price', ts: c.ts, c: c }; }))
     .sort(function (a, b) { return a.ts < b.ts ? 1 : (a.ts > b.ts ? -1 : 0); });
   const rows = entries.map(function (e) {
     if (e.kind === 'price') {
